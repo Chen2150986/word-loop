@@ -85,12 +85,25 @@ function fresh(){
   };
 }
 
+// 老师往 words-data.js 里补的新词：本地还没有的，自动补进词库。
+// 只补缺的词，已有的词连同它的对错记录一律不动，所以不会把学生的进度冲掉。
+let ADDED=0;
+function mergeSeed(d){
+  const have={};
+  d.words.forEach(w=>{ have[String(w.w).toLowerCase()]=true; });
+  SEED.forEach(s=>{
+    const k=String(s[0]).toLowerCase();
+    if(!have[k]){ d.words.push(newWord(s[0],s[1],s[2])); have[k]=true; ADDED++; }
+  });
+  return d;
+}
+
 function load(){
   try{
     const raw=localStorage.getItem(KEY);
     if(raw){
       const d=JSON.parse(raw);
-      if(d && Array.isArray(d.words)) return d;
+      if(d && Array.isArray(d.words)) return mergeSeed(d);
     }
   }catch(e){ storageOK=false; }
   return fresh();
@@ -680,4 +693,5 @@ DB=load();
 if(!DB.round) DB.round=10;
 checkDay();
 if(!storageOK) toast('这个浏览器禁用了本地存储，记录不会保存');
+else if(ADDED){ save(); toast('词库更新：新加了 '+ADDED+' 个词'); }
 startRound();
