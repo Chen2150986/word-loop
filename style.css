@@ -83,6 +83,28 @@ button{font-family:inherit}
 /* 音标 */
 .ph{font-family:var(--mono);font-size:11.5px;color:var(--muted);letter-spacing:0}
 
+/* ===== 斩 ===== */
+.kill{
+  appearance:none;cursor:pointer;
+  border:1px solid var(--line);border-radius:2px;background:#fff;
+  color:var(--red);font-family:var(--serif);font-size:13px;line-height:1;
+  padding:5px 9px;min-height:26px;min-width:32px;
+  letter-spacing:.06em;
+}
+.kill:hover{border-color:var(--red);background:var(--red-soft)}
+.kill:active{background:var(--red);color:#fff;border-color:var(--red)}
+
+/* 词库里被斩掉的词：划掉、灰掉，右边一个小按钮放回来 */
+.lib-row.is-killed .lib-w{color:var(--muted);text-decoration:line-through}
+.lib-row.is-killed .lib-cn{color:var(--muted);opacity:.75}
+.unkill{
+  appearance:none;cursor:pointer;
+  background:var(--red-soft);border:1px solid #E7C9C1;border-radius:2px;
+  color:var(--red);font-size:10.5px;letter-spacing:.06em;
+  padding:3px 7px;min-height:22px;
+}
+.unkill:hover{background:var(--red);border-color:var(--red);color:#fff}
+
 /* ===== 布局 ===== */
 main{max-width:680px;margin:0 auto;padding:14px 14px 32px}
 .view{display:flex;flex-direction:column;gap:14px}

@@ -154,14 +154,15 @@ function schedule(w, ok){
 */
 function pool(){
   const now=Date.now();
-  let due=DB.words.filter(w=>w.due<=now);
+  const live=DB.words.filter(w=>!w.killed);   // 被斩掉的词不再进池子
+  let due=live.filter(w=>w.due<=now);
   due.sort((a,b)=> a.level-b.level || (b.wrong-a.wrong) || (a.seen-b.seen));
   if(due.length<8){
-    const rest=DB.words.filter(w=>w.due>now)
+    const rest=live.filter(w=>w.due>now)
       .sort((a,b)=> a.level-b.level || (b.wrong-a.wrong) || (a.seen-b.seen));
     due = due.concat(rest.slice(0, 8-due.length));
   }
-  if(!due.length) due = DB.words.slice();
+  if(!due.length) due = live.slice();
   return due;
 }
 
@@ -202,11 +203,13 @@ function startRound(){
 }
 
 function renderEmpty(){
-  document.getElementById('plabel').textContent='词库是空的';
-  document.getElementById('prompt').textContent='先去加几个词';
+  const allKilled = DB.words.length>0 && DB.words.every(w=>w.killed);
+  document.getElementById('plabel').textContent = allKilled? '全部斩完了' : '词库是空的';
+  document.getElementById('prompt').textContent = allKilled? '这个库没词可背了' : '先去加几个词';
   document.getElementById('prompt').className='prompt is-cn';
-  document.getElementById('answer').innerHTML=
-    '<p class="vbody">在「词库」里输入单词和释义，或者用批量导入粘一列进去，然后回来接着背。</p>';
+  document.getElementById('answer').innerHTML = allKilled
+    ? '<p class="vbody">这一库的词都被你斩掉了。去「词库」里点「已斩」标记可以把它放回来。</p>'
+    : '<p class="vbody">在「词库」里输入单词和释义，或者用批量导入粘一列进去，然后回来接着背。</p>';
   document.getElementById('verdict').hidden=true;
 }
 
@@ -380,6 +383,49 @@ function showVerdict(ok, w){
 
 
 /* ==========================================================
+   六·五、斩：这词我早会了，别再给我了
+   ----------------------------------------------------------
+   斩掉不是删掉：词还在词库里，只是打上 killed 标记，
+   从此不进抽词池（pool 里过滤掉了），词库页能看到、能点回来。
+   这样万一斩错了还有救。
+   ========================================================== */
+
+function killWord(){
+  if(!CUR) return;
+  const w=CUR.w;
+  if(w.killed) return;
+  clearTimeout(NEXT_T);
+
+  const wasDone=CUR.done;          // 已经答完再斩，QI 已经往前走过一格
+
+  w.killed=1;
+  w.level=5;
+  w.due=Date.now()+3650*86400000;  // 十年后再见（实际上不会再抽到）
+  w.killedAt=Date.now();
+
+  // 把这个词从本轮队列里彻底拿掉（答错过的词可能在队尾还有一份）
+  Q=Q.filter(id=>id!==w.id);
+  if(wasDone) QI=Math.max(0, QI-1);  // 删掉当前项会让后面整体前移一格
+  STARTED=Q.length;
+
+  save();
+  toast('已斩「'+w.w+'」，之后不会再考它');
+
+  if(QI>=Q.length){ endRound(); return; }
+  nextQ();
+}
+
+// 斩错了，放回来
+function unkill(id){
+  const w=DB.words.find(x=>x.id===id);
+  if(!w || !w.killed) return;
+  w.killed=0; w.level=0; w.due=0;
+  save(); renderLib(); renderStats();
+  toast('「'+w.w+'」放回词库了');
+}
+
+
+/* ==========================================================
    七、一轮结束的小结
    ========================================================== */
 
@@ -447,12 +493,14 @@ function renderLib(){
   }
 
   box.innerHTML=list.map(w=>
-    '<div class="lib-row">'+
+    '<div class="lib-row'+(w.killed?' is-killed':'')+'">'+
       '<span class="lib-w">'+esc(w.w)+(w.p? ' <em>'+esc(w.p)+'</em>':'')+
         (w.ph? ' <span class="ph">/'+esc(w.ph)+'/</span>':'')+'</span>'+
       '<span class="lib-cn">'+esc(w.cn)+'</span>'+
-      '<span class="lib-meta">'+pips(w.level)+
-        '<span>错'+w.wrong+'</span>'+
+      '<span class="lib-meta">'+
+        (w.killed
+          ? '<button class="unkill" data-unkill="'+w.id+'" title="点一下放回词库">已斩</button>'
+          : pips(w.level)+'<span>错'+w.wrong+'</span>')+
         '<button class="del" data-del="'+w.id+'" aria-label="删除">'+
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">'+
             '<path d="M6 6 L18 18 M18 6 L6 18"></path>'+
@@ -461,6 +509,10 @@ function renderLib(){
       '</span>'+
     '</div>'
   ).join('');
+
+  box.querySelectorAll('[data-unkill]').forEach(b=>{
+    b.addEventListener('click',()=>unkill(b.dataset.unkill));
+  });
 
   box.querySelectorAll('[data-del]').forEach(b=>{
     b.addEventListener('click',()=>{
@@ -532,15 +584,17 @@ function bulkAdd(){
 
 function renderStats(){
   const now=Date.now();
+  const killed=DB.words.filter(w=>w.killed).length;
   document.getElementById('s-total').textContent=DB.words.length;
-  document.getElementById('s-master').textContent=DB.words.filter(w=>w.level>=4).length;
-  document.getElementById('s-due').textContent=DB.words.filter(w=>w.due<=now).length;
+  document.getElementById('s-master').textContent=DB.words.filter(w=>w.level>=4||w.killed).length;
+  document.getElementById('s-due').textContent=DB.words.filter(w=>!w.killed && w.due<=now).length;
   document.getElementById('s-today').textContent=DB.todayN||0;
 
   let r=0, x=0;
   DB.words.forEach(w=>{ r+=w.right; x+=w.wrong; });
   document.getElementById('s-acc').textContent =
-    (r+x)? '正确率 '+Math.round(r/(r+x)*100)+'%' : '正确率 —';
+    ((r+x)? '正确率 '+Math.round(r/(r+x)*100)+'%' : '正确率 —')+
+    (killed? ' · 已斩 '+killed : '');
 
   // 熟练度分布：每个 level 有多少个词
   const labels=['刚认识','见过几次','有点印象','比较熟','很熟','条件反射'];
@@ -662,6 +716,7 @@ document.querySelectorAll('.deck').forEach(b=>{
 document.getElementById('search').addEventListener('input', renderLib);
 
 document.getElementById('btn-add').addEventListener('click', addOne);
+document.getElementById('btn-kill').addEventListener('click', killWord);
 document.getElementById('nw').addEventListener('keydown',e=>{ if(e.key==='Enter') document.getElementById('nc').focus(); });
 document.getElementById('nc').addEventListener('keydown',e=>{ if(e.key==='Enter') addOne(); });
 
