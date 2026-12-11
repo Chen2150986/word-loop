@@ -63,28 +63,43 @@ function toast(msg){
        right:答对次数, wrong:答错次数, seen:一共见过几次 }
    ========================================================== */
 
-const KEY='cet4_notebook_v1';      // 存数据用的钥匙名。想彻底重来，改这个名字也行
+/* ----------------------------------------------------------
+   两个词库，各存各的：
+     · 我的默写本   —— 你自己录入/背的那 169 个，用的还是老钥匙
+                       cet4_notebook_v1，所以之前的记录一条都不会丢
+     · 四级核心1500 —— 单独一把钥匙，跟上面互不干扰
+   切词库等于换一套记录，两边的对错、熟练度各算各的。
+   ---------------------------------------------------------- */
+const CURKEY='cet4_deck_current_v1';       // 记住上次切到哪个词库
+let DECK=DECKS[0];
+try{
+  const saved=localStorage.getItem(CURKEY);
+  const hit=DECKS.find(d=>d.id===saved);
+  if(hit) DECK=hit;
+}catch(e){}
+
 let DB, storageOK=true;
 
-function newWord(w,p,cn){
+function newWord(w,p,cn,ph){
   return {
     id:'w'+Math.random().toString(36).slice(2,8),   // 随机 id，避免重名
-    w:w, p:p||'', cn:cn,
+    w:w, p:p||'', cn:cn, ph:ph||'',
     level:0, due:0, right:0, wrong:0, seen:0, born:Date.now()
   };
 }
 
 // 第一次打开时用的初始数据
-function fresh(){
+function fresh(seed){
+  const list=(seed||DECK.seed);
   return {
-    words: SEED.map(s=>newWord(s[0],s[1],s[2])),
+    words: list.map(s=>newWord(s[0],s[1],s[2],s[3])),
     day: todayKey(), todayN:0, todayR:0, best:0, total:0, round:20
   };
 }
 
 function load(){
   try{
-    const raw=localStorage.getItem(KEY);
+    const raw=localStorage.getItem(DECK.key);
     if(raw){
       const d=JSON.parse(raw);
       if(d && Array.isArray(d.words)) return d;     // 有旧数据就接着用
@@ -95,7 +110,7 @@ function load(){
 
 function save(){
   if(!storageOK) return;
-  try{ localStorage.setItem(KEY, JSON.stringify(DB)); }
+  try{ localStorage.setItem(DECK.key, JSON.stringify(DB)); }
   catch(e){ storageOK=false; toast('浏览器不让存了，这次的数据会丢'); }
 }
 
@@ -355,6 +370,7 @@ function showVerdict(ok, w){
   elVhead.textContent = ok ? '对' : '错';
   elVhead.style.color = ok ? 'var(--green)' : 'var(--red)';
   elVbody.innerHTML = '<b>'+esc(w.w)+'</b>'+
+    (w.ph? ' <span class="ph">/'+esc(w.ph)+'/</span>':'')+
     (w.p? ' <em style="font-style:italic;color:#6C7069">'+esc(w.p)+'</em>':'')+
     ' '+esc(w.cn);
   elVextra.textContent =
@@ -432,7 +448,8 @@ function renderLib(){
 
   box.innerHTML=list.map(w=>
     '<div class="lib-row">'+
-      '<span class="lib-w">'+esc(w.w)+(w.p? ' <em>'+esc(w.p)+'</em>':'')+'</span>'+
+      '<span class="lib-w">'+esc(w.w)+(w.p? ' <em>'+esc(w.p)+'</em>':'')+
+        (w.ph? ' <span class="ph">/'+esc(w.ph)+'/</span>':'')+'</span>'+
       '<span class="lib-cn">'+esc(w.cn)+'</span>'+
       '<span class="lib-meta">'+pips(w.level)+
         '<span>错'+w.wrong+'</span>'+
@@ -562,18 +579,51 @@ function exportData(){
   const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='单词错题本备份-'+todayKey()+'.json';
+  a.download='单词备份-'+DECK.name+'-'+todayKey()+'.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
   toast('已导出到下载文件夹');
 }
 
 function resetData(){
-  if(!confirm('清空所有记录，恢复到最初的 100 个词？这一步不能撤销。')) return;
-  try{ localStorage.removeItem(KEY); }catch(e){}
+  if(!confirm('清空「'+DECK.name+'」的所有记录，恢复到最初的样子？这一步不能撤销。另一个词库不受影响。')) return;
+  try{ localStorage.removeItem(DECK.key); }catch(e){}
   DB=fresh(); save();
   renderLib(); renderStats(); startRound();
   toast('已重置');
+}
+
+
+/* ==========================================================
+   十·五、切换词库
+   ----------------------------------------------------------
+   切过去就是换一整套记录：停掉本轮、读另一个词库的存档、
+   重新开一轮。两个词库的进度互不影响。
+   ========================================================== */
+
+function switchDeck(id){
+  const d=DECKS.find(x=>x.id===id);
+  if(!d || d.id===DECK.id) return;
+  clearTimeout(NEXT_T);
+  save();                                  // 先把当前这套收好
+  DECK=d;
+  try{ localStorage.setItem(CURKEY, d.id); }catch(e){}
+  DB=load();
+  if(!DB.round) DB.round=20;
+  checkDay();
+  paintDeckBar();
+  renderLib(); renderStats();
+  startRound();
+  toast('已切到「'+d.name+'」');
+}
+
+function paintDeckBar(){
+  document.querySelectorAll('.deck').forEach(b=>{
+    const on = b.dataset.deck===DECK.id;
+    b.setAttribute('aria-selected', on?'true':'false');
+  });
+  const sub=document.querySelector('.brand-sub');
+  if(sub) sub.textContent='CET-4 · '+DECK.name;
 }
 
 
@@ -602,6 +652,11 @@ function switchView(name){
 
 document.querySelectorAll('.tab').forEach(t=>{
   t.addEventListener('click',()=>switchView(t.dataset.view));
+});
+
+// 切词库的两个按钮
+document.querySelectorAll('.deck').forEach(b=>{
+  b.addEventListener('click',()=>switchDeck(b.dataset.deck));
 });
 
 document.getElementById('search').addEventListener('input', renderLib);
@@ -640,5 +695,6 @@ document.addEventListener('keydown',e=>{
 DB=load();
 if(!DB.round) DB.round=20;      // 兼容早期没写这个字段的数据
 checkDay();
+paintDeckBar();
 if(!storageOK) toast('这个浏览器禁用了本地存储，记录不会保存');
 startRound();
